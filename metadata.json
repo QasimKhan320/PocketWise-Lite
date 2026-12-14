@@ -1,0 +1,8 @@
+{
+  "name": "Remix PocketWise Lite",
+  "description": "Personal budget and virtual account management ledger powered by MongoDB Atlas with integer PKR accounting and database diagnostics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
