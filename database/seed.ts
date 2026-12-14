@@ -4,6 +4,7 @@ import { ObjectId } from 'mongodb';
 import {
   connectToMongo,
   getAccountsCollection,
+  getDbStatus,
   getMongoClient,
   getTransactionsCollection,
   getUsersCollection,
@@ -13,14 +14,15 @@ import {
 import type { TransactionDoc } from './db.ts';
 
 /**
- * Standalone BSON Bulk Seed Script (10,000+ documents)
+ * MongoDB Atlas BSON Bulk Seed Script (10,000+ documents)
  *
  * Usage:
- *   npm run seed
+ *   MONGODB_URI="mongodb+srv://..." npm run seed
  *
- * Connects to MongoDB (defaults to mongodb://127.0.0.1:27017), creates a demo user
- * if not present, initializes removable default virtual accounts, and inserts 10,000
- * BSON-typed transaction documents using insertMany({ ordered: false }).
+ * Connects to MongoDB Atlas via MONGODB_URI (database defaults to pocketwise_lite or
+ * MONGODB_DB_NAME), creates a demo user if not present, initializes removable default
+ * virtual accounts, and inserts 10,000 BSON-typed transaction documents using
+ * insertMany({ ordered: false }).
  */
 
 async function hashPasswordForSeed(password: string): Promise<string> {
@@ -37,7 +39,11 @@ async function hashPasswordForSeed(password: string): Promise<string> {
 async function main() {
   const db = await connectToMongo();
   if (!db) {
-    console.error('Cannot connect to MongoDB. Ensure local MongoDB is running on 127.0.0.1:27017.');
+    const status = getDbStatus();
+    console.error(
+      status.error ||
+        'Cannot connect to MongoDB Atlas. Set MONGODB_URI to your Atlas cluster URI and verify Network Access.'
+    );
     process.exit(1);
   }
 

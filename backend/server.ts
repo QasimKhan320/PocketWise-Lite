@@ -25,7 +25,7 @@ async function startServer() {
 
   app.use(express.json({ limit: '1mb' }));
 
-  // Connect to MongoDB (defaults to local 127.0.0.1:27017) without blocking port 3000
+  // Connect to MongoDB Atlas via MONGODB_URI without blocking port 3000
   const initialConnect = connectToMongo();
 
   app.get('/api/health', async (_req, res) => {

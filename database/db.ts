@@ -16,17 +16,18 @@ import type {
 } from './schemas.ts';
 
 /**
- * PocketWise Lite — MongoDB Connection Manager
+ * PocketWise Lite — MongoDB Atlas Connection Manager
  *
- * Uses `MONGODB_URI` from environment/Secrets (such as MongoDB Atlas `mongodb+srv://...`)
- * when configured, and falls back to local MongoDB (`mongodb://127.0.0.1:27017`) for
- * local development and MongoDB Compass inspection. Automatically detects whether the
- * connected server is a replica set (multi-document ACID sessions enabled) or standalone
- * mongod (atomic single-document operations without transaction numbers).
+ * Requires `MONGODB_URI` pointing to a MongoDB Atlas deployment (e.g. `mongodb+srv://...`).
+ * Local MongoDB fallbacks (`localhost` / `127.0.0.1`) are intentionally unsupported.
+ * Automatically detects whether the connected Atlas deployment supports multi-document
+ * ACID sessions (replica set / sharded cluster), enforces strict JSON Schema validation,
+ * and ensures all required single-field, compound, and unique indexes exist.
  */
 
-export const DEFAULT_LOCAL_MONGODB_URI = 'mongodb://127.0.0.1:27017';
-export const DEFAULT_LOCAL_DB_NAME = 'pocketwise_lite';
+export const DEFAULT_MONGODB_DB_NAME = 'pocketwise_lite';
+const UNCONFIGURED_URI_LABEL = 'Not configured (MONGODB_URI required)';
+const LOCAL_HOST_PATTERN = /(^|@|,|\/)(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$|\?|,)/i;
 
 let client: MongoClient | null = null;
 let db: Db | null = null;
@@ -47,42 +48,72 @@ export interface DbStatus {
   error: string | null;
 }
 
-function readCleanEnv(name: string): string {
-  return (process.env[name] || '').trim().replace(/^["']|["']$/g, '').trim();
+export interface AtlasUriValidationResult {
+  valid: boolean;
+  uri: string | null;
+  error: string | null;
 }
 
-function getEffectiveUri(): string {
-  const envUri = readCleanEnv('MONGODB_URI');
-  if (envUri) {
-    return envUri;
+function readCleanEnv(name: string, env: NodeJS.ProcessEnv = process.env): string {
+  return (env[name] || '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+export function getConfiguredMongoUri(env: NodeJS.ProcessEnv = process.env): string | null {
+  const envUri = readCleanEnv('MONGODB_URI', env);
+  return envUri.length > 0 ? envUri : null;
+}
+
+export function getConfiguredDbName(env: NodeJS.ProcessEnv = process.env): string {
+  return readCleanEnv('MONGODB_DB_NAME', env) || DEFAULT_MONGODB_DB_NAME;
+}
+
+export function validateAtlasUri(rawUri: string | null): AtlasUriValidationResult {
+  if (!rawUri) {
+    return {
+      valid: false,
+      uri: null,
+      error:
+        'MONGODB_URI is not configured. Set MONGODB_URI to your MongoDB Atlas connection string (mongodb+srv://...) in your environment or Settings > Secrets.',
+    };
   }
-  const localOverride = readCleanEnv('LOCAL_MONGODB_URI');
-  if (localOverride) {
-    return localOverride;
+
+  if (!/^mongodb(\+srv)?:\/\//i.test(rawUri)) {
+    return {
+      valid: false,
+      uri: null,
+      error:
+        'Invalid MONGODB_URI format. Provide a valid MongoDB Atlas connection string starting with mongodb+srv:// (or mongodb:// for an Atlas seed list).',
+    };
   }
-  return DEFAULT_LOCAL_MONGODB_URI;
+
+  if (LOCAL_HOST_PATTERN.test(rawUri)) {
+    return {
+      valid: false,
+      uri: null,
+      error:
+        'Local MongoDB targets (localhost / 127.0.0.1) are not supported. Configure MONGODB_URI with a MongoDB Atlas cluster URI (mongodb+srv://...).',
+    };
+  }
+
+  return { valid: true, uri: rawUri, error: null };
 }
 
-function getEffectiveDbName(): string {
-  return (
-    readCleanEnv('MONGODB_DB_NAME') ||
-    readCleanEnv('LOCAL_MONGODB_DB_NAME') ||
-    DEFAULT_LOCAL_DB_NAME
-  );
-}
-
-function maskUriForDisplay(uri: string): string {
+export function maskUriForDisplay(uri: string | null): string {
+  if (!uri) {
+    return UNCONFIGURED_URI_LABEL;
+  }
   try {
     const withoutCreds = uri.replace(/\/\/[^/@]+@/, '//***@');
     return withoutCreds.split('?')[0];
   } catch {
-    return DEFAULT_LOCAL_MONGODB_URI;
+    return UNCONFIGURED_URI_LABEL;
   }
 }
 
 export function getDbStatus(): DbStatus {
-  const uri = getEffectiveUri();
-  const dbName = getEffectiveDbName();
+  const uri = getConfiguredMongoUri();
+  const dbName = getConfiguredDbName();
+  const validation = validateAtlasUri(uri);
   return {
     connected: Boolean(db),
     uriTarget: maskUriForDisplay(uri),
@@ -90,7 +121,7 @@ export function getDbStatus(): DbStatus {
     schemaInitialized,
     supportsTransactions,
     topologyType,
-    error: lastConnectionError,
+    error: lastConnectionError ?? (db ? null : validation.error),
   };
 }
 
@@ -98,25 +129,30 @@ export function isTransactionsSupported(): boolean {
   return supportsTransactions;
 }
 
-function formatMongoConnectionError(rawMessage: string, uri: string): string {
+export function formatMongoConnectionError(rawMessage: string): string {
+  const trimmed = rawMessage.trim();
   if (
-    rawMessage.includes('tlsv1 alert internal error') ||
-    rawMessage.includes('SSL alert number 80')
+    trimmed.includes('tlsv1 alert internal error') ||
+    trimmed.includes('SSL alert number 80')
   ) {
-    return `${rawMessage.trim()} — MongoDB Atlas rejected the TLS handshake (SSL Alert 80). In MongoDB Atlas, go to Security -> Network Access, add 0.0.0.0/0 (Allow Access from Anywhere), verify your cluster is not paused, wait ~30 seconds, and retry.`;
+    return `${trimmed} — MongoDB Atlas rejected the TLS handshake (SSL Alert 80). In MongoDB Atlas, go to Security -> Network Access, ensure your IP or 0.0.0.0/0 is active, verify the cluster is not paused, wait ~30 seconds, and retry.`;
   }
   if (
-    rawMessage.includes('ECONNREFUSED') &&
-    (uri.includes('127.0.0.1') || uri.includes('localhost'))
+    /authentication failed|bad auth|auth failed/i.test(trimmed)
   ) {
-    return `${rawMessage.trim()} — Ensure your local MongoDB service is running on 127.0.0.1:27017 (accessible via MongoDB Compass).`;
+    return `${trimmed} — MongoDB Atlas authentication failed. Verify the database username, password (URL-encoded if it contains special characters), and Database Access permissions in MongoDB Atlas.`;
   }
-  return rawMessage.trim();
+  if (
+    /ENOTFOUND|querySrv|ECONNREFUSED|Server selection timed out/i.test(trimmed)
+  ) {
+    return `${trimmed} — Unable to reach MongoDB Atlas. Confirm your MONGODB_URI hostname, verify the Atlas cluster is active, and check Security -> Network Access.`;
+  }
+  return trimmed;
 }
 
 /**
- * Connects to MongoDB (`MONGODB_URI` if set, otherwise `127.0.0.1:27017`), detects topology,
- * enforces JSON Schema validation, and creates single/compound indexes.
+ * Connects to MongoDB Atlas using `MONGODB_URI`, detects cluster topology/transaction
+ * support, enforces JSON Schema validation, and creates single-field/compound/unique indexes.
  */
 export async function connectToMongo(): Promise<Db | null> {
   if (db) {
@@ -126,8 +162,23 @@ export async function connectToMongo(): Promise<Db | null> {
     return connectingPromise;
   }
 
-  const uri = getEffectiveUri();
-  const dbName = getEffectiveDbName();
+  const rawUri = getConfiguredMongoUri();
+  const validation = validateAtlasUri(rawUri);
+  const dbName = getConfiguredDbName();
+
+  if (!validation.valid || !validation.uri) {
+    lastAttemptAt = Date.now();
+    lastConnectionError = validation.error;
+    db = null;
+    client = null;
+    schemaInitialized = false;
+    supportsTransactions = false;
+    topologyType = 'unknown';
+    console.error('[MongoDB Atlas] Configuration error:', validation.error);
+    return null;
+  }
+
+  const uri = validation.uri;
 
   const attemptConnect = async (useIpv4Only: boolean): Promise<Db> => {
     const nextClient = new MongoClient(uri, {
@@ -178,7 +229,7 @@ export async function connectToMongo(): Promise<Db | null> {
       await attemptConnect(false);
       lastConnectionError = null;
       console.log(
-        `[MongoDB] Connected to "${dbName}" (${topologyType}, tx=${supportsTransactions}) at ${maskUriForDisplay(uri)}`
+        `[MongoDB Atlas] Connected to "${dbName}" (${topologyType}, tx=${supportsTransactions}) at ${maskUriForDisplay(uri)}`
       );
       return db;
     } catch (firstErr) {
@@ -186,7 +237,7 @@ export async function connectToMongo(): Promise<Db | null> {
         await attemptConnect(true);
         lastConnectionError = null;
         console.log(
-          `[MongoDB] Connected to "${dbName}" via IPv4 (${topologyType}, tx=${supportsTransactions})`
+          `[MongoDB Atlas] Connected to "${dbName}" via IPv4 (${topologyType}, tx=${supportsTransactions})`
         );
         return db;
       } catch (secondErr) {
@@ -195,12 +246,14 @@ export async function connectToMongo(): Promise<Db | null> {
             ? secondErr.message
             : firstErr instanceof Error
               ? firstErr.message
-              : 'Unknown MongoDB connection error';
-        lastConnectionError = formatMongoConnectionError(rawMessage, uri);
+              : 'Unknown MongoDB Atlas connection error';
+        lastConnectionError = formatMongoConnectionError(rawMessage);
         db = null;
         client = null;
         schemaInitialized = false;
-        console.error('[MongoDB] Connection failed:', lastConnectionError);
+        supportsTransactions = false;
+        topologyType = 'unknown';
+        console.error('[MongoDB Atlas] Connection failed:', lastConnectionError);
         return null;
       }
     } finally {
@@ -222,8 +275,9 @@ export async function ensureMongoConnected(): Promise<boolean> {
 
 /**
  * Executes a multi-document operation inside a MongoDB ClientSession transaction
- * when connected to a replica set (or mongos), or runs sequentially with atomic
- * conditional updates on a standalone local mongod (127.0.0.1:27017).
+ * when connected to a transaction-capable Atlas deployment (replica set or sharded cluster),
+ * or falls back to sequential operations with single-document atomic conditional guards
+ * when transactions are not supported by the current deployment.
  */
 export async function runInTransaction<T>(
   work: (session?: ClientSession) => Promise<T>
@@ -246,14 +300,14 @@ export async function runInTransaction<T>(
 
 export function getMongoClient(): MongoClient {
   if (!client) {
-    throw new Error('MongoDB client is not connected.');
+    throw new Error('MongoDB Atlas client is not connected.');
   }
   return client;
 }
 
 export function getDb(): Db {
   if (!db) {
-    throw new Error('MongoDB database is not connected.');
+    throw new Error('MongoDB Atlas database is not connected.');
   }
   return db;
 }

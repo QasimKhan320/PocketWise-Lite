@@ -152,7 +152,7 @@ export default function App() {
     } catch {
       setDbStatus({
         connected: false,
-        uriTarget: 'mongodb://127.0.0.1:27017',
+        uriTarget: 'MongoDB Atlas (MONGODB_URI)',
         dbName: 'pocketwise_lite',
         schemaInitialized: false,
         supportsTransactions: false,

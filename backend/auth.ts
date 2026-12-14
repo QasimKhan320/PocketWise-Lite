@@ -276,7 +276,9 @@ export async function requireDatabase(
   const status = getDbStatus();
   if (!status.connected) {
     res.status(503).json({
-      error: `Unable to reach MongoDB at ${status.uriTarget}. Ensure MongoDB is running.`,
+      error:
+        status.error ||
+        `Unable to reach MongoDB Atlas (${status.uriTarget}). Verify MONGODB_URI and Atlas Network Access.`,
       dbStatus: status,
     });
     return;

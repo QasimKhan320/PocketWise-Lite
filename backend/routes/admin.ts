@@ -1105,7 +1105,7 @@ router.post('/inspector/test-session-rollback', requireAdminScope('diagnostics')
       balanceAfter: balanceBefore,
       tentativeCreditAttempted: 0,
       rollbackReason:
-        'Connected to a standalone local mongod instance. Multi-document MongoDB sessions require a replica set (e.g. start mongod with --replSet rs0 and run rs.initiate() in Compass/mongosh). Single-document atomic $gte guards remain active.',
+        'Connected deployment does not report replica set or sharded transaction support. Multi-document MongoDB sessions require a transaction-capable MongoDB Atlas deployment (replica set or sharded cluster). Single-document atomic $gte guards remain active.',
     });
     return;
   }
@@ -1406,7 +1406,31 @@ router.post('/inspector/bulk-seed', requireAdminScope('diagnostics'), async (req
 
     const pageStart = performance.now();
     const [pageItems, totalUserTransactions] = await Promise.all([
-      txCol.find({ userId: user._id }).sort({ createdAt: -1 }).skip(0).limit(20).toArray(),
+      txCol
+        .find(
+          { userId: user._id },
+          {
+            projection: {
+              _id: 1,
+              type: 1,
+              amount: 1,
+              fromAccountId: 1,
+              toAccountId: 1,
+              subAccountId: 1,
+              senderAccountNumber: 1,
+              fromAccountName: 1,
+              toAccountName: 1,
+              categoryName: 1,
+              description: 1,
+              isBulkSeed: 1,
+              createdAt: 1,
+            },
+          }
+        )
+        .sort({ createdAt: -1 })
+        .skip(0)
+        .limit(20)
+        .toArray(),
       txCol.countDocuments({ userId: user._id }),
     ]);
     const paginatedQueryMs = Number((performance.now() - pageStart).toFixed(2));

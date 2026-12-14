@@ -77,10 +77,12 @@ interface AggregationResponse {
   }>;
 }
 
-const READONLY_MONGOSH_SNIPPET = `use("pocketwise_lite");
+const READONLY_MONGOSH_SNIPPET = `// Optional privileged setup: in MongoDB Atlas UI use Security -> Database Access
+// (built-in "read" role on pocketwise_lite), or run via mongosh with passwordPrompt():
+use("pocketwise_lite");
 db.createUser({
   user: "pocketwise_readonly",
-  pwd: "ReadOnlyPass123!",
+  pwd: passwordPrompt(),
   roles: [{ role: "read", db: "pocketwise_lite" }]
 });`;
 
@@ -776,10 +778,10 @@ export function AdminInspectorView({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-100">
-                  Bonus: MongoDB Read-Only Database Role (mongosh / Compass)
+                  Optional: MongoDB Atlas Read-Only Database Role
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Create a dedicated read-only MongoDB user on your local 127.0.0.1:27017 database for auditing without write privileges:
+                  Optional privileged setup: create a dedicated read-only user in MongoDB Atlas Database Access (or via mongosh connected to Atlas) for auditing without write privileges:
                 </p>
               </div>
               <CopySnippetButton text={READONLY_MONGOSH_SNIPPET} label="Copy Command" />
@@ -1038,7 +1040,7 @@ export function AdminInspectorView({
                 <div className="font-semibold text-emerald-400">
                   {rollbackResult.supportsTransactions
                     ? `Rollback Verified: ${rollbackResult.rolledBack ? 'YES (Atomic Abort)' : 'NO'}`
-                    : 'Standalone Local Mongod Detected'}
+                    : 'Transactions Unsupported on Current Deployment'}
                 </div>
                 <div className="text-slate-300">
                   Balance Before: {formatPKR(rollbackResult.balanceBefore)}

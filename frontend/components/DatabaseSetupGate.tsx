@@ -11,10 +11,9 @@ interface DatabaseSetupGateProps {
 export function DatabaseSetupGate({ dbStatus, onRetry }: DatabaseSetupGateProps) {
   const [retrying, setRetrying] = useState(false);
 
-  const isLocalTarget =
-    dbStatus.uriTarget.includes('127.0.0.1') ||
-    dbStatus.uriTarget.includes('localhost') ||
-    dbStatus.uriTarget.includes('0.0.0.0');
+  const isMissingUri =
+    dbStatus.uriTarget.startsWith('Not configured') ||
+    (dbStatus.error ?? '').includes('MONGODB_URI is not configured');
 
   const handleRetry = async () => {
     setRetrying(true);
@@ -32,10 +31,10 @@ export function DatabaseSetupGate({ dbStatus, onRetry }: DatabaseSetupGateProps)
           <BrandLogoMark size="md" />
           <div>
             <h1 className="text-xl font-semibold text-slate-100">
-              {isLocalTarget ? 'Connect Local MongoDB' : 'Connect MongoDB Atlas'}
+              {isMissingUri ? 'Configure MongoDB Atlas' : 'Connect MongoDB Atlas'}
             </h1>
             <p className="text-sm text-slate-400">
-              PocketWise Lite targets{' '}
+              PocketWise Lite requires MongoDB Atlas:{' '}
               <span className="font-mono text-xs text-emerald-400 break-all">
                 {dbStatus.uriTarget}
               </span>
@@ -47,7 +46,7 @@ export function DatabaseSetupGate({ dbStatus, onRetry }: DatabaseSetupGateProps)
           <div className="flex items-center gap-2 font-medium text-slate-100">
             <Database className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
             <span>
-              Waiting for MongoDB database{' '}
+              Waiting for MongoDB Atlas database{' '}
               <span className="font-mono text-emerald-300">{dbStatus.dbName}</span>
             </span>
           </div>
@@ -58,28 +57,33 @@ export function DatabaseSetupGate({ dbStatus, onRetry }: DatabaseSetupGateProps)
           )}
         </div>
 
-        {isLocalTarget ? (
+        {isMissingUri ? (
           <ol className="space-y-3 text-sm text-slate-400 mb-6 list-decimal list-inside">
             <li>
-              Start your local <span className="font-medium text-slate-100">MongoDB Server</span> on{' '}
-              <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
-                127.0.0.1:27017
-              </span>{' '}
-              and open <span className="font-medium text-slate-100">MongoDB Compass</span> to inspect{' '}
-              <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
-                {dbStatus.dbName}
-              </span>
-              .
-            </li>
-            <li>
-              Or set{' '}
+              Set{' '}
               <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
                 MONGODB_URI
               </span>{' '}
-              in Settings &gt; Secrets to connect a MongoDB Atlas cluster for preview testing.
+              in your environment or <span className="font-medium text-slate-100">Settings &gt; Secrets</span>{' '}
+              using your MongoDB Atlas{' '}
+              <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
+                mongodb+srv://...
+              </span>{' '}
+              connection string.
             </li>
             <li>
-              Click <span className="font-medium text-slate-100">Retry Connection</span> once MongoDB is ready.
+              Optionally set{' '}
+              <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
+                MONGODB_DB_NAME
+              </span>{' '}
+              (defaults to{' '}
+              <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
+                pocketwise_lite
+              </span>
+              ).
+            </li>
+            <li>
+              Restart or click <span className="font-medium text-slate-100">Retry Connection</span> once your Atlas URI is configured.
             </li>
           </ol>
         ) : (
@@ -87,21 +91,21 @@ export function DatabaseSetupGate({ dbStatus, onRetry }: DatabaseSetupGateProps)
             <li>
               In <span className="font-medium text-slate-100">MongoDB Atlas</span>, go to{' '}
               <span className="font-medium text-slate-100">Security &rarr; Network Access</span> and
-              ensure{' '}
+              ensure your runtime IP or{' '}
               <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
                 0.0.0.0/0
               </span>{' '}
               is active.
             </li>
             <li>
-              Confirm your Atlas cluster is unpaused and{' '}
+              Confirm your Atlas cluster is unpaused and the database credentials in{' '}
               <span className="font-mono text-xs bg-[#0F141B] border border-[#222C38] text-slate-200 px-1.5 py-0.5 rounded">
                 MONGODB_URI
               </span>{' '}
-              credentials are valid.
+              are valid under <span className="font-medium text-slate-100">Security &rarr; Database Access</span>.
             </li>
             <li>
-              Click <span className="font-medium text-slate-100">Retry Connection</span> after saving changes.
+              Click <span className="font-medium text-slate-100">Retry Connection</span> after saving Atlas changes.
             </li>
           </ol>
         )}

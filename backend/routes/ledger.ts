@@ -43,7 +43,23 @@ function serializeAccount(doc: {
   };
 }
 
-function serializeTransaction(doc: TransactionDoc) {
+export const TRANSACTION_LIST_PROJECTION = {
+  _id: 1,
+  type: 1,
+  amount: 1,
+  fromAccountId: 1,
+  toAccountId: 1,
+  subAccountId: 1,
+  senderAccountNumber: 1,
+  fromAccountName: 1,
+  toAccountName: 1,
+  categoryName: 1,
+  description: 1,
+  isBulkSeed: 1,
+  createdAt: 1,
+} as const;
+
+export function serializeTransaction(doc: TransactionDoc) {
   return {
     id: doc._id!.toHexString(),
     type: doc.type,
@@ -994,7 +1010,12 @@ router.get('/transactions', requireCustomerOrDelegate, async (req, res) => {
     const collection = getTransactionsCollection();
 
     const [docs, total] = await Promise.all([
-      collection.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
+      collection
+        .find(filter, { projection: TRANSACTION_LIST_PROJECTION })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
       collection.countDocuments(filter),
     ]);
 
