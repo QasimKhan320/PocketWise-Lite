@@ -74,7 +74,6 @@ demoDb.createCollection("users", {
         passwordHash: { bsonType: "string", minLength: 10, maxLength: 512 },
         role: { enum: ["user", "admin"] },
         adminRoleLabel: { bsonType: ["string", "null"] },
-        adminScopes: { bsonType: "array" },
         accountNumber: { bsonType: "string", minLength: 14, maxLength: 14 },
         monthlyIncomePKR: { bsonType: ["int", "long"], minimum: 0, maximum: 100000000000 },
         membershipTier: { enum: ["Basic", "Classic/Gold", "Platinum", "Private"] },

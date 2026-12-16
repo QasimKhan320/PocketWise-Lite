@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
+  Bot,
   CheckCircle2,
   CreditCard,
   FileText,
@@ -14,8 +15,9 @@ import {
   LifeBuoy,
   LogOut,
   Menu,
-  MessageSquare,
   Plus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Repeat,
   Search,
   Send,
@@ -87,6 +89,7 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
 
   const [activePage, setActivePage] = useState<ActivePage>('dashboard');
+  const [desktopNavOpen, setDesktopNavOpen] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
@@ -628,7 +631,14 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex">
         {/* Desktop Left Navigation Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 bg-[#131A22] border-r border-[#222C38] sticky top-0 h-screen">
+        <motion.aside
+          initial={false}
+          animate={{ width: desktopNavOpen ? 240 : 0 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          aria-hidden={!desktopNavOpen}
+          inert={!desktopNavOpen}
+          className="hidden lg:flex lg:flex-col lg:shrink-0 min-w-0 overflow-hidden bg-[#131A22] border-r border-[#222C38] sticky top-0 h-screen"
+        >
           <div className="h-16 px-5 flex items-center gap-2.5 border-b border-[#222C38] shrink-0">
             <BrandLogoMark />
             <span className="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
@@ -636,7 +646,7 @@ export default function App() {
             </span>
           </div>
           {renderSidebarNav()}
-        </aside>
+        </motion.aside>
 
         {/* Mobile Navigation Drawer */}
         <AnimatePresence>
@@ -688,6 +698,19 @@ export default function App() {
                 className="lg:hidden p-2 text-slate-300 hover:text-slate-100 rounded-lg border border-[#263240] bg-[#131A22] cursor-pointer shrink-0"
               >
                 <Menu className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDesktopNavOpen((open) => !open)}
+                aria-label={desktopNavOpen ? 'Hide sidebar' : 'Show sidebar'}
+                aria-expanded={desktopNavOpen}
+                className="hidden lg:inline-flex p-2 text-slate-300 hover:text-slate-100 rounded-lg border border-[#263240] bg-[#131A22] cursor-pointer shrink-0"
+              >
+                {desktopNavOpen ? (
+                  <PanelLeftClose className="w-4 h-4" />
+                ) : (
+                  <PanelLeftOpen className="w-4 h-4" />
+                )}
               </button>
               <h1 className="text-lg font-semibold text-slate-100 truncate">
                 {pageTitles[activePage]}
@@ -878,24 +901,26 @@ export default function App() {
                 type="button"
                 onClick={() => setChatOpen((prev) => !prev)}
                 aria-pressed={chatOpen}
+                aria-label={chatOpen ? 'Close Budget Advisor' : 'Open Budget Advisor'}
+                title="Budget Advisor"
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                   chatOpen
                     ? 'bg-[#18212C] border-emerald-500/40 text-emerald-300'
                     : 'bg-[#131A22] border-[#263240] text-slate-300 hover:text-slate-100 hover:bg-[#18212C]'
                 }`}
               >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Advisor</span>
+                <Bot className="w-3.5 h-3.5" />
               </button>
 
               {/* Record Income Primary CTA Button */}
               <button
                 type="button"
                 onClick={() => setModal({ kind: 'income' })}
+                aria-label="Record income"
+                title="Record income"
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Record Income</span>
               </button>
 
               {/* Profile Avatar Button */}

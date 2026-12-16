@@ -26,6 +26,7 @@ Configure these in your deployment environment (for example, AI Studio **Setting
 | `MONGODB_URI` | **Yes** | *(none)* | MongoDB Atlas connection string (`mongodb+srv://<username>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority`). |
 | `MONGODB_DB_NAME` | No | `pocketwise_lite` | Target database name on the Atlas cluster. |
 | `ADMIN_SETUP_PASSCODE` | No | *(empty)* | Optional passcode required to bootstrap the first administrator account. |
+| `ADMIN_RECOVERY_PASSCODE` | No | *(empty)* | Unique random passcode of at least 32 characters. Enables creating an additional full-access admin from the admin sign-in screen if existing admin credentials are unavailable. Keep it in server-side secrets and rotate it after use. |
 
 ### Atlas Prerequisites
 
@@ -56,7 +57,7 @@ mongosh "mongodb+srv://<username>@<cluster>.mongodb.net/" --file database/mongod
 
 Before starting the UI walkthrough:
 1. Open the app and sign in as an **Administrator** (via **Login as Admin** on the sign-in screen; if no admin exists yet, the screen presents First-Time Admin Setup).
-2. In the Admin Portal left sidebar, open **MongoDB Diagnostics** (requires the `diagnostics` admin scope, granted by default to Super Admin and Compliance Auditor).
+2. In the Admin Portal left sidebar, open **MongoDB Diagnostics** (available to every administrator).
 
 ### Requirement 1 — JSON Schema Validation & Invalid Insert Rejection
 
@@ -144,11 +145,12 @@ Before starting the UI walkthrough:
 
 ---
 
-### Requirement 7 — Application RBAC / Scopes & Optional Atlas Read-Only Database Role
+### Requirement 7 — Application RBAC & Optional Atlas Read-Only Database Role
 
 - **Application-Level RBAC (`backend/auth.ts`, `backend/routes/admin.ts`):**
-  - Enforces role separation (`user`, `delegate`, `admin`) via `requireAuth`, `requireOwner`, `requireCustomerOrDelegate`, `requireAdmin`, and granular per-module admin scopes (`requireAdminScope('approvals' | 'customers' | 'complaints' | 'team' | 'diagnostics')`).
-  - **UI Steps:** Admin Portal → **Admin Team** tab → create or edit an administrator with a restricted scope preset (e.g., *Support & Complaints Admin*), sign in as that admin, and confirm inaccessible modules are hidden in UI and rejected with HTTP `403` on the API.
+  - Enforces role separation (`user`, `delegate`, `admin`) via `requireAuth`, `requireOwner`, `requireCustomerOrDelegate`, and `requireAdmin`. All administrator accounts have equal access to every admin module; customer/delegate accounts remain blocked from admin routes.
+  - **UI Steps:** Admin Portal → **Admin Team** tab → add an administrator and verify both accounts can access the same admin modules.
+  - **Forgotten admin credentials:** Configure `ADMIN_RECOVERY_PASSCODE` as a unique random server-side secret of at least 32 characters. From **Login as Admin**, choose **Forgot admin password? Create a recovery admin** to create an additional full-access admin without deleting or changing existing accounts. The endpoint is rate-limited per client IP in-process; deployments with multiple server instances should also enforce rate limits at the gateway.
   - **Customer vs. Admin Isolation:** Attempting to call `/api/admin/overview` with a customer token returns HTTP `403 Forbidden: Administrator role required`.
 - **Optional MongoDB Atlas Read-Only Database Role (Privileged Setup — Not Automated):**
   - **Recommended in Atlas UI:** Open **MongoDB Atlas → Security → Database Access → Add New Database User**, choose Password authentication (never hard-code credentials in code), and grant the built-in **`read`** role scoped to `pocketwise_lite`.
@@ -162,7 +164,7 @@ Before starting the UI walkthrough:
     });
     ```
 - **Live Output & Evidence to Capture:**
-  - Live output: **Yes** for application RBAC (scoped admin navigation + HTTP `403` responses on unauthorized endpoints). Optional screenshot of the read-only user in Atlas Database Access if configured.
+  - Live output: **Yes** for application RBAC (admin navigation + HTTP `403` responses for non-admin users on protected endpoints). Optional screenshot of the read-only user in Atlas Database Access if configured.
 
 ---
 
@@ -196,5 +198,5 @@ Before starting the UI walkthrough:
 | 4 | Aggregation (`$match`/`$group`/`$lookup`/`$sort`) | Yes (Atlas required) | Diagnostics → **Aggregation** & Customer **Reports** |
 | 5 | Multi-Document Transaction Rollback | Yes (transaction-capable Atlas cluster required) | Diagnostics → **Sessions & Concurrency** → Test Session Rollback |
 | 6 | Atomic Conditional Concurrency Guard | Yes (Atlas required) | Diagnostics → **Sessions & Concurrency** → Run Concurrent Spend Test |
-| 7 | App RBAC/Scopes + Optional Atlas Read-Only Role | Yes (App RBAC live; Atlas user optional) | Admin Portal → **Admin Team** + Atlas Database Access |
+| 7 | Equal Admin Access + Optional Atlas Read-Only Role | Yes (App RBAC live; Atlas user optional) | Admin Portal → **Admin Team** + Atlas Database Access |
 | 8 | 10,000+ Bulk Seed & Projected Pagination | Yes (Atlas required) | Diagnostics → **10k Bulk Insert** & Customer **Transactions** |

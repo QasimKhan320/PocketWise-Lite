@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   Check,
   ClipboardCheck,
@@ -6,7 +6,6 @@ import {
   Database,
   Layers,
   LayoutDashboard,
-  Lock,
   LogOut,
   Menu,
   MessageSquareWarning,
@@ -21,11 +20,8 @@ import { apiRequest, formatPKR } from '../api.ts';
 import { AdminInspectorView } from './AdminInspectorView.tsx';
 import { BrandLogoMark } from './BrandLogoMark.tsx';
 import {
-  ADMIN_ROLE_PRESETS,
-  ADMIN_SCOPE_META,
   AdminCardSummary,
   AdminOverviewResponse,
-  AdminScope,
   AdminSubAccountSummary,
   AdminTeamMember,
   AdminCustomerSummary,
@@ -58,15 +54,7 @@ export function AdminPortalView({
   onToast,
   onProcessingChange,
 }: AdminPortalViewProps) {
-  const myScopes = useMemo<AdminScope[]>(
-    () =>
-      user.adminScopes && user.adminScopes.length > 0
-        ? user.adminScopes
-        : ['approvals', 'customers', 'complaints', 'team', 'diagnostics'],
-    [user.adminScopes]
-  );
-
-  const hasScope = useCallback((s: AdminScope) => myScopes.includes(s), [myScopes]);
+  const isAdmin = user.role === 'admin';
 
   const [section, setSection] = useState<AdminSection>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -95,19 +83,13 @@ export function AdminPortalView({
   const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
   const [ticketStatuses, setTicketStatuses] = useState<Record<string, SupportTicketStatus>>({});
 
-  // Admin Team & Scopes
+  // Admin Team
   const [admins, setAdmins] = useState<AdminTeamMember[]>([]);
   const [newAdminName, setNewAdminName] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
-  const [newAdminPreset, setNewAdminPreset] = useState<string>('Operations Admin');
-  const [newAdminCustomRole, setNewAdminCustomRole] = useState('Operations Admin');
-  const [newAdminScopes, setNewAdminScopes] = useState<AdminScope[]>(
-    ADMIN_ROLE_PRESETS['Operations Admin']
-  );
   const [editingAdminId, setEditingAdminId] = useState<string | null>(null);
   const [editRoleLabel, setEditRoleLabel] = useState('');
-  const [editScopes, setEditScopes] = useState<AdminScope[]>([]);
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -122,7 +104,7 @@ export function AdminPortalView({
   }, [token]);
 
   const loadRequests = useCallback(async () => {
-    if (!hasScope('approvals')) return;
+    if (!isAdmin) return;
     try {
       const res = await apiRequest<{ requests: ServiceRequestItem[] }>('/api/admin/requests', {
         token,
@@ -131,10 +113,10 @@ export function AdminPortalView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load approval queue.');
     }
-  }, [token, hasScope]);
+  }, [token, isAdmin]);
 
   const loadGovernance = useCallback(async () => {
-    if (!hasScope('customers')) return;
+    if (!isAdmin) return;
     try {
       const res = await apiRequest<{
         customers: AdminCustomerSummary[];
@@ -147,10 +129,10 @@ export function AdminPortalView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load customer accounts.');
     }
-  }, [token, hasScope]);
+  }, [token, isAdmin]);
 
   const loadTickets = useCallback(async () => {
-    if (!hasScope('complaints')) return;
+    if (!isAdmin) return;
     try {
       const params = new URLSearchParams();
       if (ticketStatusFilter) params.set('status', ticketStatusFilter);
@@ -164,17 +146,17 @@ export function AdminPortalView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load feedback and complaints.');
     }
-  }, [token, hasScope, ticketStatusFilter, ticketKindFilter]);
+  }, [token, isAdmin, ticketStatusFilter, ticketKindFilter]);
 
   const loadAdmins = useCallback(async () => {
-    if (!hasScope('team')) return;
+    if (!isAdmin) return;
     try {
       const res = await apiRequest<{ admins: AdminTeamMember[] }>('/api/admin/admins', { token });
       setAdmins(res.admins);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin team.');
     }
-  }, [token, hasScope]);
+  }, [token, isAdmin]);
 
   useEffect(() => {
     setError(null);
@@ -281,8 +263,7 @@ export function AdminPortalView({
           name: newAdminName.trim(),
           email: newAdminEmail.trim(),
           password: newAdminPassword,
-          adminRoleLabel: newAdminCustomRole.trim() || newAdminPreset,
-          adminScopes: newAdminScopes,
+          adminRoleLabel: 'Super Admin',
         },
       });
       onToast(`Added administrator ${newAdminName.trim()}.`);
@@ -305,14 +286,13 @@ export function AdminPortalView({
         token,
         body: {
           adminRoleLabel: editRoleLabel.trim(),
-          adminScopes: editScopes,
         },
       });
-      onToast('Administrator scopes updated.');
+      onToast('Administrator title updated.');
       setEditingAdminId(null);
       await loadAdmins();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update admin permissions.');
+      setError(err instanceof Error ? err.message : 'Failed to update administrator title.');
     }
   };
 
@@ -330,9 +310,9 @@ export function AdminPortalView({
           ? `Approvals (${overview.stats.pendingRequestsCount})`
           : 'Approvals Queue',
       icon: ClipboardCheck,
-      allowed: hasScope('approvals'),
+      allowed: isAdmin,
     },
-    { id: 'customers', label: 'Customers & Cards', icon: Users, allowed: hasScope('customers') },
+    { id: 'customers', label: 'Customers & Cards', icon: Users, allowed: isAdmin },
     {
       id: 'complaints',
       label:
@@ -340,10 +320,10 @@ export function AdminPortalView({
           ? `Feedback (${overview.stats.openTicketsCount})`
           : 'Feedback & Complaints',
       icon: MessageSquareWarning,
-      allowed: hasScope('complaints'),
+      allowed: isAdmin,
     },
-    { id: 'team', label: 'Admin Team', icon: UserPlus, allowed: hasScope('team') },
-    { id: 'diagnostics', label: 'MongoDB Diagnostics', icon: Database, allowed: hasScope('diagnostics') },
+    { id: 'team', label: 'Admin Team', icon: UserPlus, allowed: isAdmin },
+    { id: 'diagnostics', label: 'MongoDB Diagnostics', icon: Database, allowed: isAdmin },
   ];
 
   const filteredCustomers = customers.filter((c) => {
@@ -465,7 +445,7 @@ export function AdminPortalView({
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <span className="hidden sm:inline font-mono">
-              Scopes: {myScopes.join(', ')}
+              Full Admin Access
             </span>
           </div>
         </header>
@@ -509,42 +489,20 @@ export function AdminPortalView({
 
               <div className="bg-[#131A22] border border-[#222C38] rounded-xl p-6 space-y-3">
                 <h2 className="text-base font-semibold text-slate-100">
-                  Governance Role &amp; Active Permissions
+                  Administrator Access
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Signed in as <strong className="text-slate-200">{user.name}</strong> ({user.adminRoleLabel || 'Super Admin'}). Administrators operate strictly in governance mode without personal bank accounts or envelopes.
+                  Signed in as <strong className="text-slate-200">{user.name}</strong> ({user.adminRoleLabel || 'Super Admin'}). Administrators operate in governance mode without personal bank accounts or envelopes.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
-                  {ADMIN_SCOPE_META.map((sc) => {
-                    const enabled = hasScope(sc.id);
-                    return (
-                      <div
-                        key={sc.id}
-                        className={`p-3.5 rounded-lg border ${
-                          enabled
-                            ? 'bg-[#0F141B] border-emerald-500/35'
-                            : 'bg-[#0F141B]/50 border-[#222C38] opacity-55'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between text-xs font-semibold">
-                          <span className="text-slate-100">{sc.label}</span>
-                          {enabled ? (
-                            <span className="text-emerald-400">Active</span>
-                          ) : (
-                            <Lock className="w-3.5 h-3.5 text-slate-500" />
-                          )}
-                        </div>
-                        <div className="mt-1 text-[11px] text-slate-400">{sc.description}</div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <p className="pt-2 text-sm font-medium text-emerald-400">
+                  Every administrator has full, equal access to all admin modules.
+                </p>
               </div>
             </div>
           )}
 
           {/* 2. APPROVALS QUEUE */}
-          {section === 'approvals' && hasScope('approvals') && (
+          {section === 'approvals' && isAdmin && (
             <div className="bg-[#131A22] border border-[#222C38] rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-[#222C38] flex items-center justify-between">
                 <div>
@@ -649,7 +607,7 @@ export function AdminPortalView({
           )}
 
           {/* 3. CUSTOMERS, SUB-ACCOUNTS & CARDS */}
-          {section === 'customers' && hasScope('customers') && (
+          {section === 'customers' && isAdmin && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1 p-1 bg-[#131A22] border border-[#222C38] rounded-lg">
@@ -847,7 +805,7 @@ export function AdminPortalView({
           )}
 
           {/* 4. FEEDBACK & COMPLAINTS */}
-          {section === 'complaints' && hasScope('complaints') && (
+          {section === 'complaints' && isAdmin && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -944,8 +902,8 @@ export function AdminPortalView({
             </div>
           )}
 
-          {/* 5. ADMIN TEAM & SCOPES */}
-          {section === 'team' && hasScope('team') && (
+          {/* 5. ADMIN TEAM */}
+          {section === 'team' && isAdmin && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <form
                 onSubmit={handleCreateAdmin}
@@ -956,7 +914,7 @@ export function AdminPortalView({
                   <div>
                     <h2 className="text-base font-semibold text-slate-100">Add Administrator</h2>
                     <p className="text-xs text-slate-400">
-                      Pick a role preset and customize exact module scopes.
+                      New administrators receive the same full access as existing administrators.
                     </p>
                   </div>
                 </div>
@@ -998,79 +956,8 @@ export function AdminPortalView({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1.5">Role Preset</label>
-                    <select
-                      value={newAdminPreset}
-                      onChange={(e) => {
-                        const preset = e.target.value;
-                        setNewAdminPreset(preset);
-                        if (preset !== 'Custom') {
-                          setNewAdminCustomRole(preset);
-                          setNewAdminScopes(ADMIN_ROLE_PRESETS[preset] || []);
-                        }
-                      }}
-                      className="w-full px-3 py-2 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100"
-                    >
-                      {Object.keys(ADMIN_ROLE_PRESETS).map((preset) => (
-                        <option key={preset} value={preset}>
-                          {preset}
-                        </option>
-                      ))}
-                      <option value="Custom">Custom Role</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1.5">Role Title</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={60}
-                      value={newAdminCustomRole}
-                      onChange={(e) => setNewAdminCustomRole(e.target.value)}
-                      className="w-full px-3 py-2 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <span className="block text-xs font-medium text-slate-300">Module Scopes</span>
-                  <div className="space-y-1.5">
-                    {ADMIN_SCOPE_META.map((sc) => {
-                      const checked = newAdminScopes.includes(sc.id);
-                      return (
-                        <label
-                          key={sc.id}
-                          className="flex items-start gap-2.5 p-2.5 rounded-lg bg-[#0F141B] border border-[#222C38] cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              setNewAdminPreset('Custom');
-                              setNewAdminScopes((prev) =>
-                                e.target.checked
-                                  ? Array.from(new Set([...prev, sc.id]))
-                                  : prev.filter((item) => item !== sc.id)
-                              );
-                            }}
-                            className="mt-0.5 accent-emerald-500"
-                          />
-                          <div>
-                            <div className="text-xs font-medium text-slate-100">{sc.label}</div>
-                            <div className="text-[11px] text-slate-400">{sc.description}</div>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 <button
                   type="submit"
-                  disabled={newAdminScopes.length === 0}
                   className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1113,18 +1000,17 @@ export function AdminPortalView({
                               } else {
                                 setEditingAdminId(adm.id);
                                 setEditRoleLabel(adm.adminRoleLabel);
-                                setEditScopes(adm.adminScopes);
                               }
                             }}
                             className="px-3 py-1.5 text-xs font-medium bg-[#18212C] hover:bg-[#1E2936] border border-[#263240] rounded-md text-slate-200 cursor-pointer"
                           >
-                            {isEditing ? 'Cancel' : 'Edit Scopes'}
+                            {isEditing ? 'Cancel' : 'Edit Title'}
                           </button>
                         </div>
 
                         {!isEditing ? (
                           <div className="text-xs font-mono text-slate-400">
-                            Scopes: {adm.adminScopes.join(' · ')}
+                            Full access to all admin modules
                           </div>
                         ) : (
                           <div className="p-3.5 bg-[#0F141B] border border-[#263240] rounded-lg space-y-3">
@@ -1134,28 +1020,8 @@ export function AdminPortalView({
                               onChange={(e) => setEditRoleLabel(e.target.value)}
                               className="w-full px-3 py-1.5 text-xs bg-[#131A22] border border-[#263240] rounded-md text-slate-100"
                             />
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {ADMIN_SCOPE_META.map((sc) => (
-                                <label key={sc.id} className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={editScopes.includes(sc.id)}
-                                    onChange={(e) =>
-                                      setEditScopes((prev) =>
-                                        e.target.checked
-                                          ? Array.from(new Set([...prev, sc.id]))
-                                          : prev.filter((s) => s !== sc.id)
-                                      )
-                                    }
-                                    className="accent-emerald-500"
-                                  />
-                                  <span>{sc.label}</span>
-                                </label>
-                              ))}
-                            </div>
                             <button
                               type="button"
-                              disabled={editScopes.length === 0}
                               onClick={() => void handleSaveAdminEdit(adm.id)}
                               className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-semibold rounded-md cursor-pointer"
                             >
@@ -1172,7 +1038,7 @@ export function AdminPortalView({
           )}
 
           {/* 6. MONGODB DIAGNOSTICS */}
-          {section === 'diagnostics' && hasScope('diagnostics') && (
+          {section === 'diagnostics' && isAdmin && (
             <AdminInspectorView
               token={token}
               user={user}

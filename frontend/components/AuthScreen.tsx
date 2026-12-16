@@ -2,16 +2,14 @@ import { FormEvent, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../api.ts';
 import { BrandLogoMark } from './BrandLogoMark.tsx';
-import { ADMIN_ROLE_PRESETS, SetupStatus, UserProfile } from '../types.ts';
+import { SetupStatus, UserProfile } from '../types.ts';
 
 interface AuthScreenProps {
   onAuthenticated: (token: string, user: UserProfile) => void;
   onProcessingChange?: (active: boolean, label?: string) => void;
 }
 
-type AuthMode = 'login' | 'register' | 'admin_login' | 'admin_setup';
-
-const ADMIN_ROLE_OPTIONS = Object.keys(ADMIN_ROLE_PRESETS);
+type AuthMode = 'login' | 'register' | 'admin_login' | 'admin_setup' | 'admin_recovery';
 
 export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('login');
@@ -19,8 +17,8 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [monthlyIncomeInput, setMonthlyIncomeInput] = useState('120000');
-  const [adminRole, setAdminRole] = useState<string>('Super Admin');
   const [adminPasscode, setAdminPasscode] = useState('');
+  const [adminRecoveryPasscode, setAdminRecoveryPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -71,6 +69,8 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
         ? 'Setting up your account...'
         : mode === 'admin_setup'
           ? 'Creating administrator profile...'
+          : mode === 'admin_recovery'
+            ? 'Recovering administrator access...'
           : mode === 'admin_login'
             ? 'Opening admin workspace...'
             : 'Signing you in...';
@@ -104,10 +104,24 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
             name,
             email,
             password,
-            role: adminRole,
+            role: 'Super Admin',
             adminPasscode: setupStatus?.passcodeConfigured ? adminPasscode : undefined,
           },
         });
+        onAuthenticated(res.token, res.user);
+      } else if (mode === 'admin_recovery') {
+        const res = await apiRequest<{ token: string; user: UserProfile }>(
+          '/api/auth/admin-recovery',
+          {
+            method: 'POST',
+            body: {
+              name,
+              email,
+              password,
+              recoveryPasscode: adminRecoveryPasscode,
+            },
+          }
+        );
         onAuthenticated(res.token, res.user);
       } else {
         const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/login', {
@@ -124,7 +138,8 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
     }
   };
 
-  const isAdminMode = mode === 'admin_login' || mode === 'admin_setup';
+  const isAdminMode =
+    mode === 'admin_login' || mode === 'admin_setup' || mode === 'admin_recovery';
 
   return (
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col lg:flex-row">
@@ -209,19 +224,23 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
               <div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-400">
                 <ShieldCheck className="w-4 h-4" />
                 <span>
-                  {mode === 'admin_setup' ? 'First-Time Admin Setup' : 'Administrator Portal'}
+                  {mode === 'admin_setup'
+                    ? 'First-Time Admin Setup'
+                    : mode === 'admin_recovery'
+                      ? 'Admin Account Recovery'
+                      : 'Administrator Portal'}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setMode('login');
+                  setMode(mode === 'admin_recovery' ? 'admin_login' : 'login');
                   setError(null);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-slate-200 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Customer Sign In
+                {mode === 'admin_recovery' ? 'Back to Admin Sign In' : 'Customer Sign In'}
               </button>
             </div>
           )}
@@ -231,6 +250,7 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
             {mode === 'register' && 'Create your account'}
             {mode === 'admin_login' && 'Sign in as Administrator'}
             {mode === 'admin_setup' && 'Create Administrator Account'}
+            {mode === 'admin_recovery' && 'Recover Administrator Access'}
           </h2>
           <p className="mt-1 text-sm text-slate-400">
             {mode === 'login' &&
@@ -241,6 +261,8 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
               'Access customer approvals, account governance, feedback tickets, and admin team controls.'}
             {mode === 'admin_setup' &&
               'No administrator exists in the database yet. Set up the founding admin account below.'}
+            {mode === 'admin_recovery' &&
+              'Create an additional full-access administrator using the server recovery passcode. Existing administrator accounts are not changed or removed.'}
           </p>
 
           {error && (
@@ -253,7 +275,7 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
           )}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            {(mode === 'register' || mode === 'admin_setup') && (
+            {(mode === 'register' || mode === 'admin_setup' || mode === 'admin_recovery') && (
               <div>
                 <label htmlFor="auth-name" className="block text-sm font-medium text-slate-300 mb-1.5">
                   Full Name
@@ -265,7 +287,7 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
                   maxLength={100}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={mode === 'admin_setup' ? 'Operations Lead' : 'Ayesha Khan'}
+                  placeholder={mode !== 'register' ? 'Operations Lead' : 'Ayesha Khan'}
                   className="w-full px-3.5 py-2.5 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -281,7 +303,11 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={mode === 'admin_setup' || mode === 'admin_login' ? 'admin@pocketwise.pk' : 'you@example.com'}
+                placeholder={
+                  mode === 'admin_setup' || mode === 'admin_login' || mode === 'admin_recovery'
+                    ? 'admin@pocketwise.pk'
+                    : 'you@example.com'
+                }
                 className="w-full px-3.5 py-2.5 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -310,26 +336,6 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
                 <p className="mt-1.5 text-[11px] text-slate-400">
                   Helps set your starting membership level: Basic (0–80k), Classic/Gold (80k–180k), Platinum (180k–350k), Private (350k+).
                 </p>
-              </div>
-            )}
-
-            {mode === 'admin_setup' && (
-              <div>
-                <label htmlFor="auth-admin-role" className="block text-sm font-medium text-slate-300 mb-1.5">
-                  Role
-                </label>
-                <select
-                  id="auth-admin-role"
-                  value={adminRole}
-                  onChange={(e) => setAdminRole(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100 focus:outline-none focus:border-emerald-500"
-                >
-                  {ADMIN_ROLE_OPTIONS.map((roleOpt) => (
-                    <option key={roleOpt} value={roleOpt}>
-                      {roleOpt}
-                    </option>
-                  ))}
-                </select>
               </div>
             )}
 
@@ -379,6 +385,30 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
               </div>
             )}
 
+            {mode === 'admin_recovery' && (
+              <div>
+                <label
+                  htmlFor="auth-recovery-passcode"
+                  className="block text-sm font-medium text-slate-300 mb-1.5"
+                >
+                  Admin Recovery Passcode
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                  <input
+                    id="auth-recovery-passcode"
+                    type="password"
+                    required
+                    minLength={32}
+                    value={adminRecoveryPasscode}
+                    onChange={(e) => setAdminRecoveryPasscode(e.target.value)}
+                    placeholder="Enter configured 32+ character passcode"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#0F141B] border border-[#263240] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
@@ -393,7 +423,9 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
                       ? 'Create Account'
                       : mode === 'admin_setup'
                         ? 'Create Admin Account'
-                        : 'Sign In as Admin'}
+                        : mode === 'admin_recovery'
+                          ? 'Create Recovery Admin'
+                          : 'Sign In as Admin'}
               </span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -407,6 +439,21 @@ export function AuthScreen({ onAuthenticated, onProcessingChange }: AuthScreenPr
                   className="text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
                 >
                   {checkingAdminMode ? 'Checking admin status...' : 'Login as Admin'}
+                </button>
+              </div>
+            )}
+            {mode === 'admin_login' && setupStatus?.recoveryConfigured && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setPassword('');
+                    setMode('admin_recovery');
+                  }}
+                  className="text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                >
+                  Forgot admin password? Create a recovery admin
                 </button>
               </div>
             )}

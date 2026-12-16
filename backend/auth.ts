@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import {
-  ALL_ADMIN_SCOPES,
   computeMembershipTier,
   ensureMongoConnected,
   fromBsonInt,
@@ -12,7 +11,7 @@ import {
   getUsersCollection,
   toBsonInt,
 } from '../database/db.ts';
-import type { AccountStatus, AdminScope, MembershipTier, UserDoc, UserRole } from '../database/db.ts';
+import type { AccountStatus, MembershipTier, UserDoc, UserRole } from '../database/db.ts';
 
 /**
  * Authentication, Password Hashing (scrypt), Signed Bearer Tokens,
@@ -31,7 +30,6 @@ export interface AuthenticatedUser {
   email: string;
   role: UserRole;
   adminRoleLabel?: string | null;
-  adminScopes?: AdminScope[];
   accountNumber: string;
   monthlyIncomePKR: number;
   membershipTier: MembershipTier;
@@ -252,7 +250,6 @@ export function serializeAuthenticatedUser(u: AuthenticatedUser) {
     ...(u.role === 'admin'
       ? {
           adminRoleLabel: u.adminRoleLabel || 'Super Admin',
-          adminScopes: u.adminScopes && u.adminScopes.length > 0 ? u.adminScopes : ALL_ADMIN_SCOPES,
         }
       : {}),
     accountNumber: u.accountNumber,
@@ -285,7 +282,6 @@ export async function requireDatabase(
   }
   next();
 }
-
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -362,13 +358,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    const adminScopes: AdminScope[] =
-      userDoc.role === 'admin'
-        ? Array.isArray(userDoc.adminScopes) && userDoc.adminScopes.length > 0
-          ? userDoc.adminScopes
-          : ALL_ADMIN_SCOPES
-        : [];
-
     req.user = {
       _id: userDoc._id,
       id: userDoc._id.toHexString(),
@@ -376,7 +365,6 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       email: userDoc.email,
       role: userDoc.role,
       adminRoleLabel: userDoc.role === 'admin' ? userDoc.adminRoleLabel || 'Super Admin' : null,
-      ...(userDoc.role === 'admin' ? { adminScopes } : {}),
       accountNumber: banking.accountNumber,
       monthlyIncomePKR: banking.monthlyIncomePKR,
       membershipTier: banking.membershipTier,
@@ -441,22 +429,4 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     return;
   }
   next();
-}
-
-export function requireAdminScope(scope: AdminScope) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    if (!req.user || req.user.role !== 'admin') {
-      res.status(403).json({ error: 'Forbidden: Administrator role required.' });
-      return;
-    }
-    const scopes = req.user.adminScopes ?? [];
-    if (!scopes.includes(scope)) {
-      res.status(403).json({
-        error: `Forbidden: Your admin role lacks "${scope}" permission scope.`,
-        requiredScope: scope,
-      });
-      return;
-    }
-    next();
-  };
 }

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import {
   asCleanString,
@@ -15,8 +16,6 @@ import {
   verifyPassword,
 } from '../auth.ts';
 import {
-  ALL_ADMIN_SCOPES,
-  ADMIN_ROLE_PRESETS,
   computeMembershipTier,
   fromBsonInt,
   getAccountsCollection,
@@ -27,15 +26,45 @@ import {
   runInTransaction,
   toBsonInt,
 } from '../../database/db.ts';
-import type { AdminScope } from '../../database/db.ts';
 
 const router = Router();
 router.use(requireDatabase);
 
 const DEFAULT_ACCOUNT_NAMES = ['Food', 'Bills', 'Transport', 'Savings'];
+const ADMIN_RECOVERY_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_RECOVERY_MAX_ATTEMPTS = 5;
+const adminRecoveryAttempts = new Map<string, { attempts: number; resetAt: number }>();
 
 function readAdminPasscode(): string {
   return (process.env.ADMIN_SETUP_PASSCODE || '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function readAdminRecoveryPasscode(): string {
+  const passcode = (process.env.ADMIN_RECOVERY_PASSCODE || '').trim();
+  return passcode.length >= 32 ? passcode : '';
+}
+
+function limitAdminRecoveryAttempts(req: Request, res: Response, next: NextFunction): void {
+  const now = Date.now();
+  for (const [ip, bucket] of adminRecoveryAttempts) {
+    if (bucket.resetAt <= now) adminRecoveryAttempts.delete(ip);
+  }
+
+  const key = req.ip || 'unknown';
+  let bucket = adminRecoveryAttempts.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { attempts: 0, resetAt: now + ADMIN_RECOVERY_WINDOW_MS };
+    adminRecoveryAttempts.set(key, bucket);
+  }
+
+  if (bucket.attempts >= ADMIN_RECOVERY_MAX_ATTEMPTS) {
+    res.setHeader('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+    res.status(429).json({ error: 'Too many recovery attempts. Try again later.' });
+    return;
+  }
+
+  bucket.attempts += 1;
+  next();
 }
 
 router.get('/setup-status', async (_req, res) => {
@@ -45,10 +74,95 @@ router.get('/setup-status', async (_req, res) => {
     res.json({
       hasAdmin: adminCount > 0,
       passcodeConfigured,
+      recoveryConfigured: readAdminRecoveryPasscode().length > 0,
     });
   } catch (err) {
     console.error('[Auth] setup-status error:', err);
     res.status(500).json({ error: 'Unable to check setup status.' });
+  }
+});
+
+router.post('/admin-recovery', limitAdminRecoveryAttempts, async (req, res) => {
+  const configuredPasscode = readAdminRecoveryPasscode();
+  if (!configuredPasscode) {
+    res.status(503).json({
+      error: 'Admin recovery is unavailable. Configure a recovery passcode of at least 32 characters.',
+    });
+    return;
+  }
+
+  const name = asCleanString(req.body?.name, 100);
+  const rawEmail = asCleanString(req.body?.email, 254);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const suppliedPasscode =
+    typeof req.body?.recoveryPasscode === 'string' ? req.body.recoveryPasscode.trim() : '';
+
+  if (!name || !rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    res.status(400).json({ error: 'Enter a valid administrator name and email address.' });
+    return;
+  }
+  if (password.length < 6 || password.length > 128) {
+    res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    return;
+  }
+  if (!suppliedPasscode || !verifyPasscodeConstantTime(suppliedPasscode, configuredPasscode)) {
+    res.status(401).json({ error: 'Invalid administrator recovery credentials.' });
+    return;
+  }
+
+  const email = rawEmail.toLowerCase();
+
+  try {
+    const delegateConflict = await getSubAccountsCollection().findOne(
+      { 'delegate.email': email },
+      { projection: { _id: 1 } }
+    );
+    if (delegateConflict) {
+      res.status(409).json({ error: 'An account already uses this email address.' });
+      return;
+    }
+
+    const now = new Date();
+    const adminRoleLabel = 'Super Admin';
+    const passwordHash = await hashPassword(password);
+    const insertResult = await getUsersCollection().insertOne({
+      name,
+      email,
+      passwordHash,
+      role: 'admin',
+      adminRoleLabel,
+      accountStatus: 'active',
+      totalBalance: toBsonInt(0),
+      unallocatedBalance: toBsonInt(0),
+      createdAt: now,
+    });
+    const id = insertResult.insertedId.toHexString();
+
+    res.status(201).json({
+      token: signSessionToken(id, 'admin'),
+      user: {
+        id,
+        name,
+        email,
+        role: 'admin',
+        adminRoleLabel,
+        accountNumber: '',
+        monthlyIncomePKR: 0,
+        membershipTier: 'Basic',
+        subAccountLimit: 0,
+        accountStatus: 'active',
+        totalBalance: 0,
+        unallocatedBalance: 0,
+      },
+    });
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code;
+    if (code === 11000) {
+      res.status(409).json({ error: 'An account with this email address already exists.' });
+      return;
+    }
+    console.error('[Auth] admin-recovery error:', err);
+    res.status(500).json({ error: 'Failed to create a recovery administrator account.' });
   }
 });
 
@@ -197,10 +311,6 @@ router.post('/admin-setup', async (req, res) => {
 
   const email = rawEmail.toLowerCase();
   const passwordHash = await hashPassword(password);
-  // Ensure the initial founding admin always has full management scopes while honoring their role label
-  const initialScopes: AdminScope[] =
-    roleLabel in ADMIN_ROLE_PRESETS ? ALL_ADMIN_SCOPES : ALL_ADMIN_SCOPES;
-
   try {
     let createdAdminId = new ObjectId();
 
@@ -219,27 +329,16 @@ router.post('/admin-setup', async (req, res) => {
         throw new Error('EMAIL_IN_USE');
       }
 
-      try {
-        await locks.insertOne(
-          {
-            _id: 'first_admin_claim',
+      await locks.updateOne(
+        { _id: 'first_admin_claim' },
+        {
+          $set: {
             claimedByUserId: createdAdminId,
             claimedAt: new Date(),
           },
-          opts
-        );
-      } catch (lockErr: unknown) {
-        const code = (lockErr as { code?: number })?.code;
-        if (code === 11000 && existingAdmins === 0) {
-          await locks.updateOne(
-            { _id: 'first_admin_claim' },
-            { $set: { claimedByUserId: createdAdminId, claimedAt: new Date() } },
-            opts
-          );
-        } else {
-          throw lockErr;
-        }
-      }
+        },
+        { ...opts, upsert: true }
+      );
 
       const ins = await users.insertOne(
         {
@@ -249,7 +348,6 @@ router.post('/admin-setup', async (req, res) => {
           passwordHash,
           role: 'admin',
           adminRoleLabel: roleLabel,
-          adminScopes: initialScopes,
           accountStatus: 'active',
           totalBalance: toBsonInt(0),
           unallocatedBalance: toBsonInt(0),
@@ -269,7 +367,6 @@ router.post('/admin-setup', async (req, res) => {
         email,
         role: 'admin',
         adminRoleLabel: roleLabel,
-        adminScopes: initialScopes,
         accountNumber: '',
         monthlyIncomePKR: 0,
         membershipTier: 'Basic',
@@ -340,13 +437,6 @@ router.post('/login', async (req, res) => {
       }
 
       const token = signSessionToken(userDoc._id.toHexString(), userDoc.role);
-      const adminScopes =
-        userDoc.role === 'admin'
-          ? Array.isArray(userDoc.adminScopes) && userDoc.adminScopes.length > 0
-            ? userDoc.adminScopes
-            : ALL_ADMIN_SCOPES
-          : undefined;
-
       res.json({
         token,
         user: {
@@ -357,7 +447,6 @@ router.post('/login', async (req, res) => {
           ...(userDoc.role === 'admin'
             ? {
                 adminRoleLabel: userDoc.adminRoleLabel || 'Super Admin',
-                adminScopes,
               }
             : {}),
           accountNumber: banking.accountNumber,
@@ -478,7 +567,6 @@ router.post('/claim-admin', requireAuth, requireOwner, async (req, res) => {
           $set: {
             role: 'admin',
             adminRoleLabel: 'Super Admin',
-            adminScopes: ALL_ADMIN_SCOPES,
           },
         },
         sessionOpts
@@ -492,7 +580,6 @@ router.post('/claim-admin', requireAuth, requireOwner, async (req, res) => {
         ...currentUser,
         role: 'admin',
         adminRoleLabel: 'Super Admin',
-        adminScopes: ALL_ADMIN_SCOPES,
       }),
     });
   } catch (err: unknown) {

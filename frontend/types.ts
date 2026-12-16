@@ -1,20 +1,4 @@
 export type UserRole = 'user' | 'admin' | 'delegate';
-export type AdminScope = 'approvals' | 'customers' | 'complaints' | 'team' | 'diagnostics';
-
-export const ADMIN_SCOPE_META: Array<{ id: AdminScope; label: string; description: string }> = [
-  { id: 'approvals', label: 'Approvals Queue', description: 'Approve/reject tier upgrades & disable requests' },
-  { id: 'customers', label: 'Customer Governance', description: 'View customers, sub-accounts, cards & freeze controls' },
-  { id: 'complaints', label: 'Feedback & Complaints', description: 'Respond to and resolve customer tickets' },
-  { id: 'team', label: 'Admin Team & Scopes', description: 'Create admins and configure module permissions' },
-  { id: 'diagnostics', label: 'Database Inspector', description: 'MongoDB schema, indexes, explain & stress checks' },
-];
-
-export const ADMIN_ROLE_PRESETS: Record<string, AdminScope[]> = {
-  'Super Admin': ['approvals', 'customers', 'complaints', 'team', 'diagnostics'],
-  'Operations Admin': ['approvals', 'customers', 'complaints'],
-  'Support & Complaints Admin': ['complaints', 'customers'],
-  'Compliance Auditor': ['customers', 'approvals', 'diagnostics'],
-};
 
 export type MembershipTier = 'Basic' | 'Classic/Gold' | 'Platinum' | 'Private';
 export type AccountStatus = 'active' | 'pending_disable' | 'disabled';
@@ -42,7 +26,6 @@ export interface UserProfile {
   email: string;
   role: UserRole;
   adminRoleLabel?: string;
-  adminScopes?: AdminScope[];
   accountNumber: string;
   monthlyIncomePKR: number;
   membershipTier: MembershipTier;
@@ -74,6 +57,7 @@ export interface HealthResponse {
 export interface SetupStatus {
   hasAdmin: boolean;
   passcodeConfigured: boolean;
+  recoveryConfigured: boolean;
 }
 
 export interface VirtualAccount {
@@ -339,8 +323,6 @@ export interface AdminUserSummary {
 }
 
 export interface AdminOverviewResponse {
-  myRoleLabel: string;
-  myScopes: AdminScope[];
   stats: {
     usersCount: number;
     adminsCount: number;
@@ -399,7 +381,6 @@ export interface AdminTeamMember {
   name: string;
   email: string;
   adminRoleLabel: string;
-  adminScopes: AdminScope[];
   accountStatus: AccountStatus;
   createdAt: string;
 }

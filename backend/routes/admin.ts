@@ -4,12 +4,10 @@ import {
   asCleanString,
   hashPassword,
   requireAdmin,
-  requireAdminScope,
   requireAuth,
   requireDatabase,
 } from '../auth.ts';
 import {
-  ALL_ADMIN_SCOPES,
   fromBsonInt,
   getAccountsCollection,
   getAutomationRulesCollection,
@@ -27,7 +25,6 @@ import {
   toBsonInt,
 } from '../../database/db.ts';
 import type {
-  AdminScope,
   ServiceRequestDoc,
   SupportTicketDoc,
   SupportTicketStatus,
@@ -36,17 +33,6 @@ import type {
 
 const router = Router();
 router.use(requireDatabase, requireAuth, requireAdmin);
-
-function parseAdminScopes(raw: unknown): AdminScope[] {
-  if (!Array.isArray(raw)) return [];
-  const valid = new Set<AdminScope>();
-  for (const item of raw) {
-    if (typeof item === 'string' && ALL_ADMIN_SCOPES.includes(item as AdminScope)) {
-      valid.add(item as AdminScope);
-    }
-  }
-  return Array.from(valid);
-}
 
 function serializeSupportTicket(doc: SupportTicketDoc) {
   return {
@@ -108,8 +94,6 @@ router.get('/overview', async (req, res) => {
     ]);
 
     res.json({
-      myRoleLabel: req.user?.adminRoleLabel || 'Super Admin',
-      myScopes: req.user?.adminScopes || ALL_ADMIN_SCOPES,
       stats: {
         usersCount: customersCount,
         adminsCount,
@@ -161,7 +145,7 @@ function serializeAdminRequest(doc: ServiceRequestDoc) {
   };
 }
 
-router.get('/requests', requireAdminScope('approvals'), async (_req, res) => {
+router.get('/requests', async (_req, res) => {
   try {
     const docs = await getServiceRequestsCollection()
       .find({})
@@ -187,7 +171,7 @@ router.get('/requests', requireAdminScope('approvals'), async (_req, res) => {
   }
 });
 
-router.post('/requests/:id/resolve', requireAdminScope('approvals'), async (req, res) => {
+router.post('/requests/:id/resolve', async (req, res) => {
   const rawId = req.params.id;
   if (!ObjectId.isValid(rawId)) {
     res.status(400).json({ error: 'Invalid request ID.' });
@@ -343,7 +327,7 @@ router.post('/requests/:id/resolve', requireAdminScope('approvals'), async (req,
 
 // --- Customer, Sub-Account & Card Governance (Scope: customers) ---
 
-router.get('/customers', requireAdminScope('customers'), async (_req, res) => {
+router.get('/customers', async (_req, res) => {
   try {
     const [customers, subAccounts, cards] = await Promise.all([
       getUsersCollection()
@@ -413,7 +397,7 @@ router.get('/customers', requireAdminScope('customers'), async (_req, res) => {
   }
 });
 
-router.patch('/customers/:id/status', requireAdminScope('customers'), async (req, res) => {
+router.patch('/customers/:id/status', async (req, res) => {
   const rawId = req.params.id;
   const nextStatus = req.body?.status;
   if (!ObjectId.isValid(rawId)) {
@@ -442,7 +426,7 @@ router.patch('/customers/:id/status', requireAdminScope('customers'), async (req
   }
 });
 
-router.patch('/sub-accounts/:id/status', requireAdminScope('customers'), async (req, res) => {
+router.patch('/sub-accounts/:id/status', async (req, res) => {
   const rawId = req.params.id;
   const nextStatus = req.body?.status;
   if (!ObjectId.isValid(rawId)) {
@@ -471,7 +455,7 @@ router.patch('/sub-accounts/:id/status', requireAdminScope('customers'), async (
   }
 });
 
-router.patch('/cards/:id/status', requireAdminScope('customers'), async (req, res) => {
+router.patch('/cards/:id/status', async (req, res) => {
   const rawId = req.params.id;
   const nextStatus = req.body?.status;
   if (!ObjectId.isValid(rawId)) {
@@ -502,7 +486,7 @@ router.patch('/cards/:id/status', requireAdminScope('customers'), async (req, re
 
 // --- Customer Feedback & Complaints Desk (Scope: complaints) ---
 
-router.get('/tickets', requireAdminScope('complaints'), async (req, res) => {
+router.get('/tickets', async (req, res) => {
   const statusParam = typeof req.query.status === 'string' ? req.query.status.trim() : '';
   const kindParam = typeof req.query.kind === 'string' ? req.query.kind.trim() : '';
 
@@ -529,7 +513,7 @@ router.get('/tickets', requireAdminScope('complaints'), async (req, res) => {
   }
 });
 
-router.patch('/tickets/:id', requireAdminScope('complaints'), async (req, res) => {
+router.patch('/tickets/:id', async (req, res) => {
   const rawId = req.params.id;
   if (!ObjectId.isValid(rawId)) {
     res.status(400).json({ error: 'Invalid ticket ID.' });
@@ -574,9 +558,9 @@ router.patch('/tickets/:id', requireAdminScope('complaints'), async (req, res) =
   }
 });
 
-// --- Admin Team & Scoped Permissions Management (Scope: team) ---
+// --- Administrator Team Management ---
 
-router.get('/admins', requireAdminScope('team'), async (_req, res) => {
+router.get('/admins', async (_req, res) => {
   try {
     const admins = await getUsersCollection()
       .find({ role: 'admin' }, { projection: { passwordHash: 0 } })
@@ -589,8 +573,6 @@ router.get('/admins', requireAdminScope('team'), async (_req, res) => {
         name: a.name,
         email: a.email,
         adminRoleLabel: a.adminRoleLabel || 'Super Admin',
-        adminScopes:
-          Array.isArray(a.adminScopes) && a.adminScopes.length > 0 ? a.adminScopes : ALL_ADMIN_SCOPES,
         accountStatus: a.accountStatus || 'active',
         createdAt: a.createdAt.toISOString(),
       })),
@@ -601,12 +583,11 @@ router.get('/admins', requireAdminScope('team'), async (_req, res) => {
   }
 });
 
-router.post('/admins', requireAdminScope('team'), async (req, res) => {
+router.post('/admins', async (req, res) => {
   const name = asCleanString(req.body?.name, 100);
   const rawEmail = asCleanString(req.body?.email, 254);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  const adminRoleLabel = asCleanString(req.body?.adminRoleLabel, 60);
-  const scopes = parseAdminScopes(req.body?.adminScopes);
+  const adminRoleLabel = asCleanString(req.body?.adminRoleLabel, 60) || 'Super Admin';
 
   if (!name) {
     res.status(400).json({ error: 'Admin name is required.' });
@@ -620,15 +601,6 @@ router.post('/admins', requireAdminScope('team'), async (req, res) => {
     res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
     return;
   }
-  if (!adminRoleLabel) {
-    res.status(400).json({ error: 'Admin role title is required.' });
-    return;
-  }
-  if (scopes.length === 0) {
-    res.status(400).json({ error: 'Select at least one permission scope for this administrator.' });
-    return;
-  }
-
   const email = rawEmail.toLowerCase();
 
   try {
@@ -649,7 +621,6 @@ router.post('/admins', requireAdminScope('team'), async (req, res) => {
       passwordHash,
       role: 'admin' as const,
       adminRoleLabel,
-      adminScopes: scopes,
       accountStatus: 'active' as const,
       totalBalance: toBsonInt(0),
       unallocatedBalance: toBsonInt(0),
@@ -663,7 +634,6 @@ router.post('/admins', requireAdminScope('team'), async (req, res) => {
         name,
         email,
         adminRoleLabel,
-        adminScopes: scopes,
         accountStatus: 'active',
         createdAt: now.toISOString(),
       },
@@ -679,16 +649,15 @@ router.post('/admins', requireAdminScope('team'), async (req, res) => {
   }
 });
 
-router.patch('/admins/:id', requireAdminScope('team'), async (req, res) => {
+router.patch('/admins/:id', async (req, res) => {
   const rawId = req.params.id;
   if (!ObjectId.isValid(rawId)) {
     res.status(400).json({ error: 'Invalid admin ID.' });
     return;
   }
   const adminRoleLabel = asCleanString(req.body?.adminRoleLabel, 60);
-  const scopes = parseAdminScopes(req.body?.adminScopes);
-  if (!adminRoleLabel || scopes.length === 0) {
-    res.status(400).json({ error: 'Role title and at least one permission scope are required.' });
+  if (!adminRoleLabel) {
+    res.status(400).json({ error: 'Role title is required.' });
     return;
   }
 
@@ -701,23 +670,9 @@ router.patch('/admins/:id', requireAdminScope('team'), async (req, res) => {
       return;
     }
 
-    if (!scopes.includes('team')) {
-      const otherTeamAdmins = await getUsersCollection().countDocuments({
-        role: 'admin',
-        _id: { $ne: targetId },
-        $or: [{ adminScopes: 'team' }, { adminScopes: { $exists: false } }],
-      });
-      if (otherTeamAdmins === 0) {
-        res.status(400).json({
-          error: 'At least one administrator must retain the Team Management scope.',
-        });
-        return;
-      }
-    }
-
     await getUsersCollection().updateOne(
       { _id: targetId },
-      { $set: { adminRoleLabel, adminScopes: scopes } }
+      { $set: { adminRoleLabel } }
     );
     res.json({
       admin: {
@@ -725,18 +680,17 @@ router.patch('/admins/:id', requireAdminScope('team'), async (req, res) => {
         name: targetAdmin.name,
         email: targetAdmin.email,
         adminRoleLabel,
-        adminScopes: scopes,
         accountStatus: targetAdmin.accountStatus || 'active',
         createdAt: targetAdmin.createdAt.toISOString(),
       },
     });
   } catch (err) {
-    console.error('[Admin] update admin scopes error:', err);
-    res.status(500).json({ error: 'Failed to update administrator scopes.' });
+    console.error('[Admin] update admin title error:', err);
+    res.status(500).json({ error: 'Failed to update administrator title.' });
   }
 });
 
-router.patch('/users/:id/role', requireAdminScope('team'), async (req, res) => {
+router.patch('/users/:id/role', async (req, res) => {
   const rawId = req.params.id;
   const nextRole = req.body?.role;
 
@@ -770,10 +724,6 @@ router.patch('/users/:id/role', requireAdminScope('team'), async (req, res) => {
     const updateSet: Record<string, unknown> = { role: nextRole as 'user' | 'admin' };
     if (nextRole === 'admin') {
       updateSet.adminRoleLabel = targetUser.adminRoleLabel || 'Operations Admin';
-      updateSet.adminScopes =
-        Array.isArray(targetUser.adminScopes) && targetUser.adminScopes.length > 0
-          ? targetUser.adminScopes
-          : ['approvals', 'customers', 'complaints'];
     }
 
     await users.updateOne({ _id: targetId }, { $set: updateSet });
@@ -784,7 +734,7 @@ router.patch('/users/:id/role', requireAdminScope('team'), async (req, res) => {
   }
 });
 
-router.get('/inspector/schemas', requireAdminScope('diagnostics'), async (_req, res) => {
+router.get('/inspector/schemas', async (_req, res) => {
   try {
     const collections = await getDb().listCollections().toArray();
     const relevant = collections
@@ -827,7 +777,7 @@ router.get('/inspector/schemas', requireAdminScope('diagnostics'), async (_req, 
   }
 });
 
-router.post('/inspector/test-schema-validation', requireAdminScope('diagnostics'), async (req, res) => {
+router.post('/inspector/test-schema-validation', async (req, res) => {
   const user = req.user!;
   const invalidPayload = {
     userId: user._id,
@@ -866,7 +816,7 @@ router.post('/inspector/test-schema-validation', requireAdminScope('diagnostics'
   }
 });
 
-router.get('/inspector/indexes', requireAdminScope('diagnostics'), async (_req, res) => {
+router.get('/inspector/indexes', async (_req, res) => {
   try {
     const [
       usersIdx,
@@ -947,7 +897,7 @@ function summarizeExplain(rawExplain: Record<string, unknown>) {
   };
 }
 
-router.get('/inspector/explain', requireAdminScope('diagnostics'), async (req, res) => {
+router.get('/inspector/explain', async (req, res) => {
   const user = req.user!;
   const txCol = getTransactionsCollection();
   const queryFilter = { userId: user._id, amount: { $gte: toBsonInt(400) } };
@@ -995,7 +945,7 @@ router.get('/inspector/explain', requireAdminScope('diagnostics'), async (req, r
   }
 });
 
-router.get('/inspector/aggregation', requireAdminScope('diagnostics'), async (req, res) => {
+router.get('/inspector/aggregation', async (req, res) => {
   const user = req.user!;
   const pipeline = [
     { $match: { userId: user._id, type: 'expense' } },
@@ -1089,7 +1039,7 @@ router.get('/inspector/aggregation', requireAdminScope('diagnostics'), async (re
   }
 });
 
-router.post('/inspector/test-session-rollback', requireAdminScope('diagnostics'), async (req, res) => {
+router.post('/inspector/test-session-rollback', async (req, res) => {
   const user = req.user!;
   const users = getUsersCollection();
   const transactions = getTransactionsCollection();
@@ -1157,7 +1107,7 @@ router.post('/inspector/test-session-rollback', requireAdminScope('diagnostics')
   });
 });
 
-router.post('/inspector/test-concurrency', requireAdminScope('diagnostics'), async (req, res) => {
+router.post('/inspector/test-concurrency', async (req, res) => {
   const user = req.user!;
   const accounts = getAccountsCollection();
   const users = getUsersCollection();
@@ -1277,7 +1227,7 @@ router.post('/inspector/test-concurrency', requireAdminScope('diagnostics'), asy
   }
 });
 
-router.post('/inspector/bulk-seed', requireAdminScope('diagnostics'), async (req, res) => {
+router.post('/inspector/bulk-seed', async (req, res) => {
   const user = req.user!;
   const accountsCol = getAccountsCollection();
   const usersCol = getUsersCollection();

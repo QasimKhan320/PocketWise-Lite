@@ -13,8 +13,62 @@ import {
   maskUriForDisplay,
   validateAtlasUri,
 } from '../database/db.ts';
+import { requireAdmin } from '../backend/auth.ts';
 import type { TransactionDoc } from '../database/schemas.ts';
 import { TRANSACTION_LIST_PROJECTION, serializeTransaction } from '../backend/routes/ledger.ts';
+
+test('all administrator accounts pass admin authorization equally', () => {
+  const guard = requireAdmin;
+  const response = {
+    statusCode: 0,
+    body: null as unknown,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body: unknown) {
+      this.body = body;
+      return this;
+    },
+  };
+
+  for (const user of [
+    { role: 'admin', adminScopes: ['complaints'] },
+    { role: 'admin', adminScopes: [] },
+  ]) {
+    let nextCalled = false;
+    guard({ user } as never, response as never, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, true);
+    assert.equal(response.statusCode, 0);
+  }
+
+  let nextCalled = false;
+  guard(
+    { user: { role: 'user' } } as never,
+    response as never,
+    () => {
+      nextCalled = true;
+    }
+  );
+
+  assert.equal(nextCalled, false);
+  assert.equal(response.statusCode, 403);
+});
+
+test('first-admin setup reuses an existing bootstrap lock without aborting transactions', () => {
+  const authRoutePath = path.resolve(process.cwd(), 'backend/routes/auth.ts');
+  const authRoute = fs.readFileSync(authRoutePath, 'utf8');
+  const setupStart = authRoute.indexOf("router.post('/admin-setup'");
+  const setupEnd = authRoute.indexOf("router.post('/login'", setupStart);
+  const adminSetupRoute = authRoute.slice(setupStart, setupEnd);
+
+  assert.notEqual(setupStart, -1);
+  assert.notEqual(setupEnd, -1);
+  assert.match(adminSetupRoute, /locks\.updateOne\([\s\S]*?\{ \.\.\.opts, upsert: true \}\s*\)/);
+  assert.doesNotMatch(adminSetupRoute, /locks\.insertOne\(/);
+});
 
 test('Atlas config: requires MONGODB_URI and ignores LOCAL_MONGODB_URI fallback', () => {
   const env = {

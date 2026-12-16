@@ -3,26 +3,10 @@ import type { Db } from 'mongodb';
 
 /**
  * PocketWise Lite — Database Document Types, Membership Helpers,
- * Admin Scopes, BSON Integer Helpers & Strict JSON Schema Validation
+ * Admin Access, BSON Integer Helpers & Strict JSON Schema Validation
  */
 
 export type UserRole = 'user' | 'admin' | 'delegate';
-export type AdminScope = 'approvals' | 'customers' | 'complaints' | 'team' | 'diagnostics';
-
-export const ALL_ADMIN_SCOPES: AdminScope[] = [
-  'approvals',
-  'customers',
-  'complaints',
-  'team',
-  'diagnostics',
-];
-
-export const ADMIN_ROLE_PRESETS: Record<string, AdminScope[]> = {
-  'Super Admin': ['approvals', 'customers', 'complaints', 'team', 'diagnostics'],
-  'Operations Admin': ['approvals', 'customers', 'complaints'],
-  'Support & Complaints Admin': ['complaints', 'customers'],
-  'Compliance Auditor': ['customers', 'approvals', 'diagnostics'],
-};
 
 export type MembershipTier = 'Basic' | 'Classic/Gold' | 'Platinum' | 'Private';
 export type AccountStatus = 'active' | 'pending_disable' | 'disabled';
@@ -74,7 +58,6 @@ export interface UserDoc {
   passwordHash: string;
   role: 'user' | 'admin';
   adminRoleLabel?: string | null;
-  adminScopes?: AdminScope[];
   accountNumber?: string;
   monthlyIncomePKR?: number | Int32 | Long;
   membershipTier?: MembershipTier;
@@ -293,7 +276,6 @@ export const COLLECTION_VALIDATORS: Record<string, Record<string, unknown>> = {
         passwordHash: { bsonType: 'string', minLength: 10, maxLength: 512 },
         role: { enum: ['user', 'admin'] },
         adminRoleLabel: { bsonType: ['string', 'null'] },
-        adminScopes: { bsonType: 'array' },
         accountNumber: { bsonType: 'string', minLength: 14, maxLength: 14 },
         monthlyIncomePKR: { bsonType: ['int', 'long'], minimum: 0, maximum: 100000000000 },
         membershipTier: { enum: ['Basic', 'Classic/Gold', 'Platinum', 'Private'] },
